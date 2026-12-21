@@ -350,6 +350,23 @@ describe("repositories", () => {
       );
       expect(left).toEqual([{ key: "k-23h" }]);
     });
+
+    it("works off a backlog larger than one batch", async () => {
+      const expired = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+      for (let i = 0; i < 12; i += 1) {
+        await idempotency.save(
+          "b",
+          `backlog-${i}`,
+          { requestHash: "h", responseJson: "{}" },
+          expired,
+        );
+      }
+      expect(await idempotency.purgeExpired(new Date(), 5)).toBe(12);
+      const rows: { n: number }[] = await fixture.db.query(
+        `SELECT count(*)::int AS n FROM idempotency_keys WHERE actor = 'b'`,
+      );
+      expect(rows).toEqual([{ n: 0 }]);
+    });
   });
 });
 

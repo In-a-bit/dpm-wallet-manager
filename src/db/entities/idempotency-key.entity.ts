@@ -1,4 +1,4 @@
-import { Column, Entity, PrimaryColumn } from "typeorm";
+import { Column, Entity, Index, PrimaryColumn } from "typeorm";
 
 import { isoTimestamp } from "../iso-timestamp";
 
@@ -22,6 +22,8 @@ export class IdempotencyKeyEntity {
   @Column("text", { name: "response_json" })
   responseJson!: string;
 
+  /** Indexed for the purge, which otherwise scans the whole table every time it runs. */
+  @Index("idempotency_keys_created_at")
   @Column("timestamptz", { name: "created_at", transformer: isoTimestamp })
   createdAt!: string;
 }

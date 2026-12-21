@@ -15,11 +15,18 @@ export type IdempotencyRecord = { requestHash: string; responseJson: string };
  */
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Rows the purge deletes per statement. Small enough that each delete holds its locks and writes
+ * its WAL briefly, so a large backlog — after an outage, or the first purge after an upgrade — is
+ * worked off in steps instead of one statement that stalls the table.
+ */
+export const IDEMPOTENCY_PURGE_BATCH = 5_000;
+
 @Injectable()
 export class IdempotencyRepository {
   private readonly records: Repository<IdempotencyKeyEntity>;
 
-  constructor(@Inject(DB) db: Db) {
+  constructor(@Inject(DB) private readonly db: Db) {
     this.records = db.getRepository(IdempotencyKeyEntity);
   }
 
@@ -58,13 +65,19 @@ export class IdempotencyRepository {
       .execute();
   }
 
-  async purgeExpired(now: Date = new Date()): Promise<number> {
+  /** Deletes every record outside the window, a batch at a time; returns how many. */
+  async purgeExpired(now: Date = new Date(), batch = IDEMPOTENCY_PURGE_BATCH): Promise<number> {
     const cutoff = new Date(now.getTime() - WINDOW_MS).toISOString();
-    const result = await this.records
-      .createQueryBuilder()
-      .delete()
-      .where("created_at < :cutoff", { cutoff })
-      .execute();
-    return result.affected ?? 0;
+    let purged = 0;
+    for (;;) {
+      const [, affected]: [unknown, number] = await this.db.query(
+        `DELETE FROM "idempotency_keys" WHERE ("actor", "key") IN (
+           SELECT "actor", "key" FROM "idempotency_keys" WHERE "created_at" < $1 LIMIT $2
+         )`,
+        [cutoff, batch],
+      );
+      purged += affected;
+      if (affected < batch) return purged;
+    }
   }
 }
