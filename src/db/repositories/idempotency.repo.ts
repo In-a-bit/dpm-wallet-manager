@@ -7,9 +7,12 @@ import { IdempotencyKeyEntity } from "../entities";
 
 export type IdempotencyRecord = { requestHash: string; responseJson: string };
 
-/** Records older than this are dropped at boot: a retry window measured in days is generous. */
-const RETENTION_DAYS = 7;
-/** A key is honoured for this long (documented on the `Idempotency-Key` header). */
+/**
+ * A key is honoured for this long (documented on the `Idempotency-Key` header), and a record is
+ * purged — hourly by retention and at boot — as soon as it falls outside it. Keeping it longer buys
+ * nothing, since `find` no longer answers with it, and at a sustained 100 orders/s each extra day
+ * held costs ~12 GB.
+ */
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
@@ -56,7 +59,7 @@ export class IdempotencyRepository {
   }
 
   async purgeExpired(now: Date = new Date()): Promise<number> {
-    const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(now.getTime() - WINDOW_MS).toISOString();
     const result = await this.records
       .createQueryBuilder()
       .delete()

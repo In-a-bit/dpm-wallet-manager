@@ -337,6 +337,19 @@ describe("repositories", () => {
       expect(await idempotency.find("a", "k1")).toBeDefined();
       expect(await idempotency.find("b", "k1")).toBeUndefined();
     });
+
+    it("purges a record as soon as it falls out of the 24 h window it is honoured for", async () => {
+      const hour = 60 * 60 * 1000;
+      const expired = new Date(Date.now() - 25 * hour).toISOString();
+      const live = new Date(Date.now() - 23 * hour).toISOString();
+      await idempotency.save("a", "k-25h", { requestHash: "h", responseJson: "{}" }, expired);
+      await idempotency.save("a", "k-23h", { requestHash: "h", responseJson: "{}" }, live);
+      expect(await idempotency.purgeExpired()).toBe(1);
+      const left: { key: string }[] = await fixture.db.query(
+        `SELECT key FROM idempotency_keys WHERE key IN ('k-25h', 'k-23h')`,
+      );
+      expect(left).toEqual([{ key: "k-23h" }]);
+    });
   });
 });
 
