@@ -28,6 +28,7 @@ describe("StorageMonitorService", () => {
   let platformSettings: PlatformSettingsRepository;
   let storageSettings: StorageSettingsService;
   let retention: RetentionService;
+  let runSoon: jest.SpyInstance;
   let monitor: StorageMonitorService;
   let makeMonitor: (publicUrl?: string) => StorageMonitorService;
   let usedPercent: number;
@@ -77,6 +78,9 @@ describe("StorageMonitorService", () => {
       } as unknown as DpmWalletClient,
       samples,
     );
+    // A run started by the monitor would use the real clock, not this spec's; tests that care
+    // about it spy on it themselves.
+    runSoon = jest.spyOn(retention, "runSoon").mockImplementation(() => {});
     makeMonitor = (publicUrl?: string) => {
       const made = new StorageMonitorService(
         samples,
@@ -208,7 +212,7 @@ describe("StorageMonitorService", () => {
 
   it("re-POSTs while critical after 24 h, not before", async () => {
     await storageSettings.update({ alertWebhookUrl: SECRET_URL }, undefined);
-    usedPercent = 95;
+    usedPercent = 92;
     await monitor.sampleOnce();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     advance(23 * 60 * MIN);
@@ -222,7 +226,7 @@ describe("StorageMonitorService", () => {
 
   it('names the install by the host of MANAGER_PUBLIC_URL, or "install"', async () => {
     await storageSettings.update({ alertWebhookUrl: SECRET_URL }, undefined);
-    usedPercent = 95;
+    usedPercent = 92;
     const named = makeMonitor("https://custody.example.com:8443/admin");
     named.clock = () => now;
     named.statfs = monitor.statfs;
@@ -234,7 +238,7 @@ describe("StorageMonitorService", () => {
 
   it("after a restart while critical, notifies once on the first sample, then daily", async () => {
     await storageSettings.update({ alertWebhookUrl: SECRET_URL }, undefined);
-    usedPercent = 95;
+    usedPercent = 92;
     await monitor.sampleOnce();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
@@ -308,7 +312,7 @@ describe("StorageMonitorService", () => {
   });
 
   it("does not POST without a webhook, and logs and survives a 500", async () => {
-    usedPercent = 95;
+    usedPercent = 92;
     await monitor.sampleOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
 
@@ -324,7 +328,7 @@ describe("StorageMonitorService", () => {
   it("does not follow a redirect: a 302 is a failed delivery", async () => {
     await storageSettings.update({ alertWebhookUrl: SECRET_URL }, undefined);
     fetchImpl.mockResolvedValue({ ok: false, status: 302 });
-    usedPercent = 95;
+    usedPercent = 92;
     await monitor.sampleOnce();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(events("storage.webhook_failed")[0]).toMatchObject({ status: 302 });
@@ -333,7 +337,7 @@ describe("StorageMonitorService", () => {
   it("never POSTs to a host that resolves to the metadata address", async () => {
     await storageSettings.update({ alertWebhookUrl: SECRET_URL }, undefined);
     monitor.resolveHost = async () => ["169.254.169.254"];
-    usedPercent = 95;
+    usedPercent = 92;
     await expect(monitor.sampleOnce()).resolves.not.toThrow();
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(events("storage.webhook_failed")[0]).toMatchObject({ reason: "forbidden target" });
@@ -348,7 +352,7 @@ describe("StorageMonitorService", () => {
           init.signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     );
-    usedPercent = 95;
+    usedPercent = 92;
     await expect(monitor.sampleOnce()).resolves.not.toThrow();
     expect(events("storage.webhook_failed")).toHaveLength(1);
   });
@@ -429,7 +433,7 @@ describe("StorageMonitorService", () => {
       });
       expect(await monitor.tightening()).toBeNull();
 
-      usedPercent = 95;
+      usedPercent = 92;
       await monitor.sampleOnce();
       expect(events("retention.tightened")).toHaveLength(1);
       expect(events("retention.tightened")[0]).toMatchObject({ routineDays: 30 });
@@ -470,7 +474,7 @@ describe("StorageMonitorService", () => {
     });
 
     it("warning after critical keeps the tightening; only ok lifts it", async () => {
-      usedPercent = 95;
+      usedPercent = 92;
       await monitor.sampleOnce();
       usedPercent = 80;
       advance(15 * MIN);
@@ -482,9 +486,41 @@ describe("StorageMonitorService", () => {
       expect(await monitor.tightening()).toBeNull();
     });
 
+    it("cuts routine records to 1 day at once past 95% used, and runs retention now", async () => {
+      await seedOp("order", ago(now, 2));
+      await seedOp("order", ago(now, 0.5));
+      usedPercent = 96;
+      await monitor.sampleOnce();
+      expect(await monitor.tightening()).toMatchObject({ routineDays: 1 });
+      expect(runSoon).toHaveBeenCalledTimes(1);
+      await retention.runOnce(now);
+      expect(await count("operations")).toBe(1);
+
+      // Back to 92%: still critical, the ordinary 30 days again, and no extra run.
+      usedPercent = 92;
+      advance(15 * MIN);
+      await monitor.sampleOnce();
+      expect(await monitor.tightening()).toMatchObject({ routineDays: 30 });
+      expect(runSoon).toHaveBeenCalledTimes(1);
+    });
+
+    it("goes critical on a fill hours away, without a day of history", async () => {
+      // 40% used, then 5 points an hour: full in about 12 hours.
+      usedPercent = 40;
+      for (let i = 0; i <= 12; i += 1) {
+        await monitor.sampleOnce();
+        advance(15 * MIN);
+        usedPercent += 1.25;
+      }
+      const view = await monitor.view();
+      expect(view.level).toBe("critical");
+      expect(view.daysToFull).toBeLessThan(1);
+      expect(await monitor.tightening()).toMatchObject({ routineDays: 30 });
+    });
+
     it("does not report tightening when the configured days are already shorter", async () => {
       await platformSettings.set("retention.routine_days", "20", now.toISOString());
-      usedPercent = 95;
+      usedPercent = 92;
       await monitor.sampleOnce();
       expect(await monitor.tightening()).toBeNull();
       expect(events("retention.tightened")).toHaveLength(0);

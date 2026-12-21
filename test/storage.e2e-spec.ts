@@ -76,6 +76,7 @@ describe("storage", () => {
     });
     const storage = (await harness.get("/v1/storage")).body;
     expect(storage.level).toBe("critical");
-    expect(storage.tightened).toMatchObject({ routineDays: 30 });
+    // Past 95% used, routine records are cut to the minimum at once.
+    expect(storage.tightened).toMatchObject({ routineDays: 1 });
   });
 });

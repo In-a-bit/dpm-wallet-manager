@@ -1,4 +1,4 @@
-import { daysToFull, growthPerDay, levelFor } from "./growth";
+import { daysToFull, growthPerDay, levelFor, shortGrowthPerDay } from "./growth";
 
 const GB = 1e9;
 const t0 = Date.parse("2026-10-01T00:00:00Z");
@@ -58,4 +58,28 @@ describe("levelFor", () => {
   it("50% and flat is ok", () => expect(levelFor(sample(50), 0, settings)).toBe("ok"));
   it("without a disk it is ok", () =>
     expect(levelFor({ usedPercent: null, freeBytes: null }, null, settings)).toBe("ok"));
+  it("50% filling within a day at the last hours' rate is critical", () => {
+    const shortGrowth = sample(50).freeBytes / 0.5;
+    expect(levelFor(sample(50), null, settings, shortGrowth)).toBe("critical");
+  });
+  it("a short-window rate two days from full does not raise the level", () => {
+    const shortGrowth = sample(50).freeBytes / 2;
+    expect(levelFor(sample(50), null, settings, shortGrowth)).toBe("ok");
+  });
+});
+
+describe("shortGrowthPerDay", () => {
+  it("measures a fill within hours, long before the 7-day slope says anything", () => {
+    const fast = series(3, 0.25, (h) => (h / 24) * 37 * GB);
+    expect(growthPerDay(fast)).toBeNull();
+    expect(shortGrowthPerDay(fast)).toBeCloseTo(37 * GB, -6);
+  });
+  it("gives null with under 2 h of samples", () => {
+    expect(shortGrowthPerDay(series(1.5, 0.25, (h) => h * GB))).toBeNull();
+  });
+  it("only looks at the last 6 hours", () => {
+    // Flat for two days, then 24 GB/day for the last 6 hours.
+    const s = series(54, 0.25, (h) => (h <= 48 ? 0 : ((h - 48) / 24) * 24 * GB));
+    expect(shortGrowthPerDay(s)).toBeCloseTo(24 * GB, -6);
+  });
 });

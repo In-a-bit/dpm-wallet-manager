@@ -13,7 +13,7 @@ import { RetentionSettingsService } from "../settings/retention-settings.service
 import { assertWebhookTarget, WebhookTargetError } from "./webhook-target";
 import { maskWebhookUrl, StorageSettingsService } from "../settings/storage-settings.service";
 import { CONFIG } from "../tokens";
-import { daysToFull, growthPerDay, levelFor, type StorageLevel } from "./growth";
+import { daysToFull, growthPerDay, levelFor, shortGrowthPerDay, type StorageLevel } from "./growth";
 
 const MIN_MS = 60_000;
 const DAY_MS = 24 * 60 * MIN_MS;
@@ -23,6 +23,12 @@ const HISTORY_DAYS = 7;
 /** At critical, routine records are kept this long; if it is still critical a day later, less. */
 const TIGHTENED_DAYS = 30;
 const TIGHTENED_DAYS_ESCALATED = 7;
+/**
+ * Disk use at which routine records are cut to the minimum retention at once, whatever else
+ * holds. Past this point there is no room left to wait a day for the escalation, and a full disk
+ * stops every write — orders included.
+ */
+export const EMERGENCY_PERCENT = 95;
 
 export type DiskInfo = { totalBytes: number; freeBytes: number };
 export type StorageView = {
@@ -79,6 +85,8 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
   private lastLoggedOverride: number | undefined;
   /** Routine days as configured, refreshed with each sample; caps what counts as tightening. */
   private configuredDays: number | undefined;
+  /** Disk use at the latest sample, or null without a disk. */
+  private usedPercent: number | null = null;
 
   constructor(
     private readonly samples: StorageSampleRepository,
@@ -166,9 +174,14 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
         .map((h) => ({ at: h.at, usedBytes: reading(h) })),
       { at: now.toISOString(), usedBytes: reading(current) },
     ];
-    const growth = growthPerDay(series);
-    const days = daysToFull(disk?.freeBytes ?? null, growth);
-    const level = levelFor({ usedPercent, freeBytes: disk?.freeBytes ?? null }, growth, settings);
+    const longGrowth = growthPerDay(series);
+    const shortGrowth = shortGrowthPerDay(series);
+    const freeBytes = disk?.freeBytes ?? null;
+    // The projection shown is the more urgent of the two; the short one alone is not stored as
+    // the growth rate once a week's slope exists, since it swings with every burst.
+    const growth = longGrowth ?? shortGrowth;
+    const days = minDefined(daysToFull(freeBytes, longGrowth), daysToFull(freeBytes, shortGrowth));
+    const level = levelFor({ usedPercent, freeBytes }, longGrowth, settings, shortGrowth);
 
     const oldestImportantAt = await this.samples.oldestImportantAt().catch(() => null);
     this.configuredDays = (await this.retentionSettings.effective()).routineDays;
@@ -189,12 +202,24 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
     await this.samples.insert(sample);
 
     const previous = this.level;
+    const overrideBefore = this.computeOverride();
     this.level = level;
+    this.usedPercent = usedPercent;
     if (level === "critical") this.criticalSince ??= now.getTime();
     else this.criticalSince = undefined;
     if (level === "critical") this.tightenedSince ??= now.getTime();
     else if (level === "ok") this.tightenedSince = undefined;
     this.refreshTightening();
+
+    // A shorter window applies at the next retention run, which can be most of an hour away;
+    // under pressure that hour matters, so the run starts now.
+    const overrideAfter = this.computeOverride();
+    if (
+      overrideAfter !== undefined &&
+      (overrideBefore === undefined || overrideAfter < overrideBefore)
+    ) {
+      this.retention.runSoon();
+    }
 
     await this.announce(sample, previous, settings.alertWebhookUrl);
   }
@@ -254,14 +279,17 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
 
   private computeOverride(): number | undefined {
     if (this.tightenedSince === undefined) return undefined;
+    const emergency =
+      this.level === "critical" &&
+      this.usedPercent !== null &&
+      this.usedPercent >= EMERGENCY_PERCENT;
     const escalated =
       this.level === "critical" &&
       this.criticalSince !== undefined &&
       this.clock().getTime() - this.criticalSince >= DAY_MS;
-    const days = Math.max(
-      escalated ? TIGHTENED_DAYS_ESCALATED : TIGHTENED_DAYS,
-      RETENTION_MIN_DAYS,
-    );
+    const days = emergency
+      ? RETENTION_MIN_DAYS
+      : Math.max(escalated ? TIGHTENED_DAYS_ESCALATED : TIGHTENED_DAYS, RETENTION_MIN_DAYS);
     // Not tightening at all when the configured days are already this short or shorter.
     return this.configuredDays !== undefined && this.configuredDays <= days ? undefined : days;
   }
@@ -285,6 +313,7 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
     const last = recent[recent.length - 1];
     if (!last) return;
     this.level = last.level as StorageLevel;
+    this.usedPercent = last.diskUsedPercent;
     let since: number | undefined;
     for (let i = recent.length - 1; i >= 0 && recent[i]!.level === "critical"; i--) {
       since = Date.parse(recent[i]!.at);
@@ -385,6 +414,12 @@ export class StorageMonitorService implements OnModuleInit, OnModuleDestroy {
       clearTimeout(timer);
     }
   }
+}
+
+function minDefined(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
 }
 
 /** The host of MANAGER_PUBLIC_URL, which tells a webhook receiver which install is talking. */
