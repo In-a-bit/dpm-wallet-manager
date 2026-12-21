@@ -14,6 +14,13 @@ export const RETENTION_BATCH = 5000;
 export const RETENTION_MAX_BATCHES = 100;
 const FIRST_RUN_MS = 60_000;
 const INTERVAL_MS = 60 * 60_000;
+/**
+ * How soon the next run starts when this one stopped at the batch cap with rows still due. An
+ * hourly cap alone is about 139 rows a second per table — barely above a sustained 100 orders a
+ * second — so a pause or a burst could leave a backlog that never drains. Coming back after a
+ * short rest instead keeps each run's deletes bounded while letting the cleanup catch up.
+ */
+export const RETENTION_BACKLOG_DELAY_MS = 5 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** Storage samples are only read for a 7-day slope and a recent chart. */
 const STORAGE_SAMPLE_DAYS = 30;
@@ -36,6 +43,9 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
 
   private firstRun: NodeJS.Timeout | undefined;
   private hourly: NodeJS.Timeout | undefined;
+  private followUp: NodeJS.Timeout | undefined;
+  /** Set by a run that stopped at the batch cap for some table: rows are still due. */
+  private backlog = false;
   private running = false;
   /** Set on shutdown: a run in flight finishes its current batch and exits quietly. */
   private stopped = false;
@@ -64,8 +74,19 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     this.stopped = true;
     clearTimeout(this.firstRun);
     clearInterval(this.hourly);
+    clearTimeout(this.followUp);
     this.firstRun = undefined;
     this.hourly = undefined;
+    this.followUp = undefined;
+  }
+
+  /**
+   * Starts a run now rather than at the next hour, unless one is already going. Storage
+   * pressure calls this when it shortens retention, so the shorter window takes effect at once.
+   */
+  runSoon(): void {
+    if (this.stopped) return;
+    void this.tick();
   }
 
   /** One timer fire: skipped while a run is still going, and never throws. */
@@ -79,6 +100,22 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       this.running = false;
     }
+    this.scheduleFollowUp();
+  }
+
+  /** After a run that left rows due, one more run soon; at most one is ever pending. */
+  private scheduleFollowUp(): void {
+    if (!this.backlog || this.stopped || this.followUp) return;
+    this.followUp = setTimeout(() => {
+      this.followUp = undefined;
+      void this.tick();
+    }, RETENTION_BACKLOG_DELAY_MS);
+    this.followUp.unref();
+  }
+
+  /** Whether the last run stopped at the batch cap with rows still due. */
+  hasBacklog(): boolean {
+    return this.backlog;
   }
 
   /**
@@ -102,6 +139,7 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     ).toISOString();
 
     const deleted: Record<string, number> = {};
+    this.backlog = false;
     const targets: [string, () => Promise<number>][] = [
       [
         "operations",
@@ -147,7 +185,7 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
         if (!this.stopped) logError("retention.failed", { table, err });
       }
     }
-    logInfo("retention.run", deleted);
+    logInfo("retention.run", this.backlog ? { ...deleted, backlog: true } : deleted);
     return deleted;
   }
 
@@ -161,8 +199,10 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     for (let i = 0; i < RETENTION_MAX_BATCHES && !this.stopped; i++) {
       const n = await deleteBatch();
       deleted[table] += n;
-      if (n < RETENTION_BATCH) break;
+      if (n < RETENTION_BATCH) return deleted[table];
     }
+    // Every batch came back full: there are very likely more rows due than one run may delete.
+    if (!this.stopped) this.backlog = true;
     return deleted[table];
   }
 }

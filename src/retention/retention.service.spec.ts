@@ -13,7 +13,7 @@ import { RetentionSettingsService } from "../settings/retention-settings.service
 import { startDbFixture, type DbFixture } from "../testing/db-fixture";
 import { testEnv } from "../testing/env";
 import type { DpmWalletClient } from "../clients/dpm-wallet.client";
-import { RETENTION_BATCH, RetentionService } from "./retention.service";
+import { RETENTION_BACKLOG_DELAY_MS, RETENTION_BATCH, RetentionService } from "./retention.service";
 
 const DAY = 86_400_000;
 
@@ -192,6 +192,12 @@ describe("RetentionService", () => {
     expect(spy).toHaveBeenCalledTimes(100);
     expect(purgeRoutineAudit).toHaveBeenCalledTimes(100);
     expect(counts.operations).toBe(100 * RETENTION_BATCH);
+    expect(service.hasBacklog()).toBe(true);
+  });
+
+  it("reports no backlog once every table came back short", async () => {
+    await service.runOnce(now);
+    expect(service.hasBacklog()).toBe(false);
   });
 
   it("logs retention.failed on a dpm-wallet error and still trims the manager tables", async () => {
@@ -330,6 +336,56 @@ describe("RetentionService", () => {
       service.onModuleDestroy();
       await jest.advanceTimersByTimeAsync(10 * 3_600_000);
       expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it("comes back after a short rest while a backlog remains, not an hour later", async () => {
+      jest.useFakeTimers();
+      // No database in this one: the driver's own timers would be frozen by the fake clock.
+      jest.spyOn(settingsService, "effective").mockResolvedValue({
+        enabled: true,
+        routineDays: 90,
+        routedOrderDays: 365,
+      } as Awaited<ReturnType<RetentionSettingsService["effective"]>>);
+      jest.spyOn(audit, "purgeRoutine").mockResolvedValue(0);
+      jest.spyOn(idempotency, "purgeExpired").mockResolvedValue(0);
+      jest.spyOn(sessions, "purgeExpired").mockResolvedValue(0);
+      jest.spyOn(StorageSampleRepository.prototype, "trimOlderThan").mockResolvedValue(0);
+      // The first run finds more than it may delete; the follow-up finds the rest.
+      let calls = 0;
+      jest
+        .spyOn(operations, "purgeRoutine")
+        .mockImplementation(async () => (++calls <= 100 ? RETENTION_BATCH : 7));
+      const run = jest.spyOn(service, "runOnce");
+
+      service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(service.hasBacklog()).toBe(true);
+
+      await jest.advanceTimersByTimeAsync(RETENTION_BACKLOG_DELAY_MS);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(service.hasBacklog()).toBe(false);
+
+      // Caught up: nothing more until the hourly run.
+      await jest.advanceTimersByTimeAsync(RETENTION_BACKLOG_DELAY_MS * 3);
+      expect(run).toHaveBeenCalledTimes(2);
+      service.onModuleDestroy();
+    });
+
+    it("runSoon starts a run at once, and not a second one alongside it", async () => {
+      jest.useFakeTimers();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const run = jest.spyOn(service, "runOnce").mockImplementation(async () => {
+        await gate;
+        return {};
+      });
+      service.runSoon();
+      service.runSoon();
+      expect(run).toHaveBeenCalledTimes(1);
+      release();
+      await jest.advanceTimersByTimeAsync(0);
+      service.onModuleDestroy();
     });
 
     it("never throws out of the timer", async () => {
