@@ -74,6 +74,28 @@ describe("wallets", () => {
   });
 
   describe("when the upstream is unavailable", () => {
+    it("finishes the unfinished wallet when the caller retries the same external id", async () => {
+      harness.upstream.failNextWith(503, "UPSTREAM", "rate limited");
+      const first = await create({ externalId: "retry-me" });
+      expect(first.status).toBe(502);
+      const stuck = (await harness.wallets.listProvisioning()).find(
+        (wallet) => wallet.externalId === "retry-me",
+      );
+
+      const retry = await create({ externalId: "retry-me" });
+
+      expect(retry.status).toBe(201);
+      expect(retry.body).toMatchObject({ id: stuck?.id, status: "active", externalId: "retry-me" });
+      expect(retry.body.ref).toBe(stuck?.ref);
+    });
+
+    it("still refuses the external id of a wallet that did finish", async () => {
+      await create({ externalId: "finished-once" });
+      const again = await create({ externalId: "FINISHED-once" });
+      expect(again.status).toBe(409);
+      expect(again.body.error.code).toBe("EXTERNAL_ID_TAKEN");
+    });
+
     it("leaves a provisioning row rather than an address nobody knows about", async () => {
       harness.upstream.failNextWith(503, "UPSTREAM", "vault unavailable");
       const response = await create({ externalId: "half-made" });

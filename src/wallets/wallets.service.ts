@@ -68,14 +68,23 @@ export class WalletsService {
   ): Promise<Wallet> {
     const kind = input.kind ?? "user";
     const id = randomUUID();
-    const created = await this.insert({
-      id,
-      ref: `${this.config.walletRefPrefix}${id}`,
-      kind,
-      externalId: input.externalId ?? null,
-      label: input.label ?? null,
-      createdAt: new Date().toISOString(),
-    });
+    let created: Wallet;
+    let resumed = false;
+    try {
+      created = await this.insert({
+        id,
+        ref: `${this.config.walletRefPrefix}${id}`,
+        kind,
+        externalId: input.externalId ?? null,
+        label: input.label ?? null,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const unfinished = await this.unfinishedFor(err, kind, input.externalId);
+      if (!unfinished) throw err;
+      created = unfinished;
+      resumed = true;
+    }
 
     const wallet = await this.provision(created);
     await this.audit.record({
@@ -88,9 +97,30 @@ export class WalletsService {
         externalId: wallet.externalId,
         address: wallet.eoaAddress,
         proxyAddress: wallet.proxyAddress,
+        ...(resumed ? { resumed: true } : {}),
       },
     });
     return wallet;
+  }
+
+  /**
+   * A create for an external id whose earlier create never finished — dpm-wallet or Turnkey
+   * refused it after the row was written — is the caller retrying, not a second wallet. It
+   * resumes that wallet instead of answering `EXTERNAL_ID_TAKEN`, which a caller could only get
+   * past by finding the wallet and reconciling it by hand. A finished wallet, or one of another
+   * kind, still conflicts.
+   */
+  private async unfinishedFor(
+    err: unknown,
+    kind: WalletKind,
+    externalId: string | undefined,
+  ): Promise<Wallet | undefined> {
+    if (!externalId || !(err instanceof ManagerError) || err.code !== "EXTERNAL_ID_TAKEN") {
+      return undefined;
+    }
+    const existing = await this.wallets.findByExternalId(externalId);
+    if (existing?.status !== "provisioning" || existing.kind !== kind) return undefined;
+    return existing;
   }
 
   /**
