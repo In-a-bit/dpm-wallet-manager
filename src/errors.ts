@@ -35,6 +35,10 @@ export const ERROR_STATUS = {
   IDEMPOTENCY_CONFLICT: 409,
   UPSTREAM_UNAVAILABLE: 502,
   UPSTREAM_REJECTED: 502,
+  // Turnkey's rate limit, reported by dpm-wallet as TURNKEY_RATE_LIMITED after its own retries.
+  // Distinct from RATE_LIMITED (this service's own limits) and from UPSTREAM_UNAVAILABLE (an
+  // outage): the caller should slow down, and may resend after the Retry-After header.
+  UPSTREAM_RATE_LIMITED: 429,
   BALANCES_UNAVAILABLE: 503,
   ARCHIVE_IN_PROGRESS: 409,
   ARCHIVE_NOT_READY: 409,
@@ -113,6 +117,10 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
     "earlier attempt with this key. Safe to retry.",
   UPSTREAM_REJECTED:
     "dpm-wallet refused the request. `details.upstream` carries its own error code.",
+  UPSTREAM_RATE_LIMITED:
+    "The custody provider (Turnkey) refused for its rate limit, after dpm-wallet's own short " +
+    "retries. Nothing was signed or created: send the same request (same Idempotency-Key) again " +
+    "after the Retry-After header, in seconds (also in `details.retryAfterSeconds`).",
   BALANCES_UNAVAILABLE:
     "dpm-wallet has no data-api configured, so it cannot report balances. Not retryable until " +
     "the install is given one.",
@@ -149,17 +157,21 @@ export class ManagerError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly details?: Record<string, unknown>;
+  /** Sent as the `Retry-After` header (seconds) when set. */
+  readonly retryAfterSeconds?: number;
 
   constructor(
     code: ErrorCode,
     message: string,
-    options?: { details?: Record<string, unknown>; cause?: unknown },
+    options?: { details?: Record<string, unknown>; cause?: unknown; retryAfterSeconds?: number },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "ManagerError";
     this.code = code;
     this.status = ERROR_STATUS[code];
     if (options?.details) this.details = options.details;
+    if (options?.retryAfterSeconds !== undefined)
+      this.retryAfterSeconds = options.retryAfterSeconds;
   }
 
   toEnvelope(): ErrorEnvelope {

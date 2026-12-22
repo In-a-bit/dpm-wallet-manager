@@ -55,6 +55,7 @@ export class TransfersController {
     "IDEMPOTENCY_CONFLICT",
     "TRANSFER_REJECTED",
     "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
     "UPSTREAM_REJECTED",
   )
   create(

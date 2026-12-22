@@ -89,6 +89,20 @@ describe("wallets", () => {
       expect(retry.body.ref).toBe(stuck?.ref);
     });
 
+    it("answers 429 with Retry-After when Turnkey's limit stopped the create, and the retry finishes it", async () => {
+      harness.upstream.failNextWith(429, "TURNKEY_RATE_LIMITED", "Turnkey limit", {
+        "Retry-After": "1",
+      });
+      const first = await create({ externalId: "rate-limited" });
+      const retry = await create({ externalId: "rate-limited" });
+
+      expect(first.status).toBe(429);
+      expect(first.headers["retry-after"]).toBe("1");
+      expect(first.body.error.code).toBe("UPSTREAM_RATE_LIMITED");
+      expect(retry.status).toBe(201);
+      expect(retry.body).toMatchObject({ status: "active", externalId: "rate-limited" });
+    });
+
     it("still refuses the external id of a wallet that did finish", async () => {
       await create({ externalId: "finished-once" });
       const again = await create({ externalId: "FINISHED-once" });

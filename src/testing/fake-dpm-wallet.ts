@@ -44,7 +44,11 @@ export class FakeDpmWallet {
   private readonly idempotent = new Map<string, unknown>();
 
   /** Queued failures, consumed one per matching request. */
-  private readonly failures: { status: number; body: unknown }[] = [];
+  private readonly failures: {
+    status: number;
+    body: unknown;
+    headers?: Record<string, string>;
+  }[] = [];
 
   /** When set, every request hangs, so the client's timeout can be exercised. */
   hang = false;
@@ -129,9 +133,18 @@ export class FakeDpmWallet {
     return `http://${this.host}:${this.port}`;
   }
 
-  /** Makes the next matching call fail with an upstream error envelope. */
-  failNextWith(status: number, code: string, message = "upstream said no"): void {
-    this.failures.push({ status, body: { error: { code, message } } });
+  /** Makes the next matching call fail with an upstream error envelope (and extra headers). */
+  failNextWith(
+    status: number,
+    code: string,
+    message = "upstream said no",
+    headers?: Record<string, string>,
+  ): void {
+    this.failures.push({
+      status,
+      body: { error: { code, message } },
+      ...(headers ? { headers } : {}),
+    });
   }
 
   reset(): void {
@@ -188,7 +201,7 @@ export class FakeDpmWallet {
     }
 
     const failure = this.failures.shift();
-    if (failure) return send(response, failure.status, failure.body);
+    if (failure) return send(response, failure.status, failure.body, failure.headers);
 
     // Replay, exactly as dpm-wallet's interceptor does, so a forwarded key is observable.
     const idempotencyKey = header(request, "idempotency-key");
@@ -558,8 +571,13 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   }
 }
 
-function send(response: ServerResponse, status: number, body: unknown): void {
+function send(
+  response: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
   const payload = JSON.stringify(body ?? {});
-  response.writeHead(status, { "Content-Type": "application/json" });
+  response.writeHead(status, { "Content-Type": "application/json", ...headers });
   response.end(payload);
 }

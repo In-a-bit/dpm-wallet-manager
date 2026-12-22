@@ -36,6 +36,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       logWarn("request.rejected", context);
     }
 
+    if (exception instanceof ManagerError && exception.retryAfterSeconds !== undefined) {
+      response.setHeader("Retry-After", String(exception.retryAfterSeconds));
+    }
     response.status(status).json(body);
   }
 }

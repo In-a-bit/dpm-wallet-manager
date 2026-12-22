@@ -61,6 +61,7 @@ export class OrdersController {
     "OPERATIONS_WALLET_REQUIRED",
     "IDEMPOTENCY_CONFLICT",
     "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
     "UPSTREAM_REJECTED",
   )
   signOrder(
@@ -95,6 +96,7 @@ export class OrdersController {
     "MASTER_WALLET_CANNOT_TRADE",
     "IDEMPOTENCY_CONFLICT",
     "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
     "UPSTREAM_REJECTED",
   )
   signCancel(

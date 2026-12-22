@@ -59,6 +59,30 @@ describe("orders", () => {
       expect(sent).not.toHaveProperty("recipient");
     });
 
+    it("answers 429 UPSTREAM_RATE_LIMITED with Retry-After when Turnkey's limit was hit, and a retry signs", async () => {
+      harness.upstream.failNextWith(429, "TURNKEY_RATE_LIMITED", "Turnkey limit", {
+        "Retry-After": "1",
+      });
+      const limited = await harness.post(`/v1/wallets/${walletId}/orders/sign`, {
+        body: ORDER,
+        idempotencyKey: "rate-limited-order",
+      });
+      const retried = await harness.post(`/v1/wallets/${walletId}/orders/sign`, {
+        body: ORDER,
+        idempotencyKey: "rate-limited-order",
+      });
+
+      expect(limited.status).toBe(429);
+      expect(limited.headers["retry-after"]).toBe("1");
+      expect(limited.body.error).toMatchObject({
+        code: "UPSTREAM_RATE_LIMITED",
+        details: { upstream: "TURNKEY_RATE_LIMITED", retryAfterSeconds: 1 },
+      });
+      expect(JSON.stringify(limited.body)).not.toContain("Turnkey limit");
+      expect(retried.status).toBe(200);
+      expect(retried.body.signature).toMatch(/^0x/);
+    });
+
     it("returns the signed order untouched", async () => {
       const response = await harness.post(`/v1/wallets/${walletId}/orders/sign`, { body: ORDER });
       expect(response.body.order.maker).toBe(proxyAddress);

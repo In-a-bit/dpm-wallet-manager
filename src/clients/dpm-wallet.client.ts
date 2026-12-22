@@ -58,7 +58,13 @@ const CODE_MAP: Record<string, ErrorCode> = {
   // The relayer looked at the transfer and said no; resending it unchanged gets the same answer,
   // so it must not fall through to UPSTREAM_UNAVAILABLE's "safe to retry".
   RELAY_REJECTED: "TRANSFER_REJECTED",
+  // Turnkey's rate limit: nothing happened upstream, so the caller is told to slow down and
+  // resend, not that dpm-wallet is down (UPSTREAM_UNAVAILABLE) or refused (UPSTREAM_REJECTED).
+  TURNKEY_RATE_LIMITED: "UPSTREAM_RATE_LIMITED",
 };
+
+/** Used when dpm-wallet says TURNKEY_RATE_LIMITED without a readable Retry-After. */
+const DEFAULT_RETRY_AFTER_SECONDS = 1;
 
 /** Upstream codes the caller is expected to handle rather than treat as a failure. */
 export const UPSTREAM_REF_ALREADY_EXISTS = "REF_ALREADY_EXISTS";
@@ -71,7 +77,12 @@ export class UpstreamError extends ManagerError {
   constructor(
     code: ErrorCode,
     message: string,
-    options: { upstreamCode?: string; details?: Record<string, unknown>; cause?: unknown },
+    options: {
+      upstreamCode?: string;
+      details?: Record<string, unknown>;
+      cause?: unknown;
+      retryAfterSeconds?: number;
+    },
   ) {
     super(code, message, options);
     this.name = "UpstreamError";
@@ -245,7 +256,9 @@ export class DpmWalletClient {
     }
 
     const text = await response.text();
-    if (!response.ok) throw this.toError(response.status, text, method, path);
+    if (!response.ok) {
+      throw this.toError(response.status, text, method, path, response.headers.get("retry-after"));
+    }
     if (!text) return undefined as T;
     try {
       return JSON.parse(text) as T;
@@ -257,7 +270,13 @@ export class DpmWalletClient {
     }
   }
 
-  private toError(status: number, text: string, method: string, path: string): UpstreamError {
+  private toError(
+    status: number,
+    text: string,
+    method: string,
+    path: string,
+    retryAfterHeader: string | null = null,
+  ): UpstreamError {
     const envelope = parseEnvelope(text);
     const upstreamCode = envelope?.error?.code;
     // A 5xx means the upstream broke; a 4xx means it refused. Both are "upstream said no" to
@@ -278,15 +297,26 @@ export class DpmWalletClient {
       upstreamDetails: envelope?.error?.details,
       upstreamRequestId: envelope?.error?.requestId,
     });
+    const retryAfterSeconds =
+      code === "UPSTREAM_RATE_LIMITED" ? readRetryAfter(retryAfterHeader) : undefined;
     return new UpstreamError(code, `dpm-wallet returned ${status}`, {
       ...(upstreamCode === undefined ? {} : { upstreamCode }),
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
       details: {
         upstream: upstreamCode ?? null,
         status,
         ...(envelope?.error?.requestId ? { upstreamRequestId: envelope.error.requestId } : {}),
+        ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
       },
     });
   }
+}
+
+/** dpm-wallet's Retry-After in whole seconds (1–60); anything unreadable gets the default. */
+function readRetryAfter(header: string | null): number {
+  const seconds = Number(header);
+  if (!header || !Number.isInteger(seconds) || seconds < 1) return DEFAULT_RETRY_AFTER_SECONDS;
+  return Math.min(seconds, 60);
 }
 
 function parseEnvelope(text: string): UpstreamEnvelope | undefined {

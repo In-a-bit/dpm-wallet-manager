@@ -53,7 +53,12 @@ export class PlatformController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: "createMasterWallet", summary: "Create the master wallet" })
   @ApiOkResponse({ type: PlatformWalletResponseDto })
-  @ApiErrors("VALIDATION_FAILED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_REJECTED")
+  @ApiErrors(
+    "VALIDATION_FAILED",
+    "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
+    "UPSTREAM_REJECTED",
+  )
   async createMasterWallet(
     @Body() body: CreatePlatformWalletDto,
     @CurrentActor() actor: Actor,
@@ -76,7 +81,12 @@ export class PlatformController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ operationId: "createOperationsWallet", summary: "Create the operations wallet" })
   @ApiOkResponse({ type: PlatformWalletResponseDto })
-  @ApiErrors("VALIDATION_FAILED", "UPSTREAM_UNAVAILABLE", "UPSTREAM_REJECTED")
+  @ApiErrors(
+    "VALIDATION_FAILED",
+    "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
+    "UPSTREAM_REJECTED",
+  )
   async createOperationsWallet(
     @Body() body: CreatePlatformWalletDto,
     @CurrentActor() actor: Actor,

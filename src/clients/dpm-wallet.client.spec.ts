@@ -83,6 +83,40 @@ describe("DpmWalletClient", () => {
     expect((rejected as UpstreamError).code).toBe("UPSTREAM_REJECTED");
   });
 
+  it("maps Turnkey's rate limit to UPSTREAM_RATE_LIMITED, carrying dpm-wallet's Retry-After", async () => {
+    upstream.failNextWith(429, "TURNKEY_RATE_LIMITED", "Turnkey said slow down", {
+      "Retry-After": "2",
+    });
+    const limited = (await client.health().catch((err: unknown) => err)) as UpstreamError;
+
+    expect(limited.code).toBe("UPSTREAM_RATE_LIMITED");
+    expect(limited.status).toBe(429);
+    expect(limited.upstreamCode).toBe("TURNKEY_RATE_LIMITED");
+    expect(limited.retryAfterSeconds).toBe(2);
+    expect(limited.details).toMatchObject({
+      upstream: "TURNKEY_RATE_LIMITED",
+      retryAfterSeconds: 2,
+    });
+  });
+
+  it("falls back to 1 s without a readable Retry-After, and caps a long one at 60 s", async () => {
+    upstream.failNextWith(429, "TURNKEY_RATE_LIMITED");
+    const bare = (await client.health().catch((err: unknown) => err)) as UpstreamError;
+    upstream.failNextWith(429, "TURNKEY_RATE_LIMITED", "x", { "Retry-After": "3600" });
+    const long = (await client.health().catch((err: unknown) => err)) as UpstreamError;
+
+    expect(bare.retryAfterSeconds).toBe(1);
+    expect(long.retryAfterSeconds).toBe(60);
+  });
+
+  it("never sets a Retry-After on errors that are not a rate limit", async () => {
+    upstream.failNextWith(500, "SIGNING_FAILED", "x", { "Retry-After": "5" });
+    const failed = (await client.health().catch((err: unknown) => err)) as UpstreamError;
+
+    expect(failed.code).toBe("UPSTREAM_UNAVAILABLE");
+    expect(failed.retryAfterSeconds).toBeUndefined();
+  });
+
   it("maps an upstream idempotency-in-progress to a retryable code, and 413/415 to rejected", async () => {
     upstream.failNextWith(409, "IDEMPOTENCY_IN_PROGRESS");
     const busy = await client.health().catch((err: unknown) => err);

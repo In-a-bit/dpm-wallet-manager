@@ -63,7 +63,13 @@ export class WalletsController {
   @ApiOperation({ operationId: "createWallet", summary: "Create a wallet" })
   @Idempotent()
   @ApiCreatedResponse({ type: WalletResponseDto })
-  @ApiErrors("VALIDATION_FAILED", "EXTERNAL_ID_TAKEN", "UPSTREAM_UNAVAILABLE", "UPSTREAM_REJECTED")
+  @ApiErrors(
+    "VALIDATION_FAILED",
+    "EXTERNAL_ID_TAKEN",
+    "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
+    "UPSTREAM_REJECTED",
+  )
   async create(
     @Body() body: CreateWalletDto,
     @CurrentActor() actor: Actor,
@@ -186,7 +192,13 @@ export class WalletsController {
   @ApiOperation({ operationId: "reconcileWallet", summary: "Finish a half-done provisioning" })
   @ApiParam(WALLET_ID)
   @ApiOkResponse({ type: WalletResponseDto })
-  @ApiErrors("VALIDATION_FAILED", "WALLET_NOT_FOUND", "UPSTREAM_UNAVAILABLE", "UPSTREAM_REJECTED")
+  @ApiErrors(
+    "VALIDATION_FAILED",
+    "WALLET_NOT_FOUND",
+    "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
+    "UPSTREAM_REJECTED",
+  )
   async reconcile(
     @Param("id", IsUuidPipe) id: string,
     @CurrentActor() actor: Actor,
@@ -217,6 +229,7 @@ export class WalletsController {
     "WALLET_NOT_READY",
     "WALLET_DISABLED",
     "UPSTREAM_UNAVAILABLE",
+    "UPSTREAM_RATE_LIMITED",
     "UPSTREAM_REJECTED",
   )
   signDpmAttestation(
