@@ -274,6 +274,10 @@ Operations, Users, and My account. Balances and positions are not shown yet.
 - **Passwords:** scrypt-hashed, at least 12 characters. Five failed sign-ins for one username
   from one address lock that pair out for 15 minutes. An unknown username and a wrong password
   get the same answer.
+- **Forgotten passwords:** "Forgot password?" on the sign-in page takes an admin API key and sets a
+  new password through `PATCH /ui-users/:id`; the page never stores the key. Without a key, an owner
+  sets one under Users, or someone with access to the server runs `dpm-custody reset-password`
+  (`npm run users:reset-password` from a checkout). The audit log records each of these.
 - **Sessions:** a server-side session behind an `HttpOnly; SameSite=Strict` cookie. The cookie's
   token is stored only as a hash. A session ends after 8 idle hours or 7 days. Disabling a user,
   or resetting their password, signs them out everywhere.

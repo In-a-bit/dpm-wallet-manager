@@ -196,6 +196,7 @@ Everything lives in the install folder (`~/dpm-custody` unless you chose another
 | read recent logs             | `~/dpm-custody/dpm-custody logs [service]` |
 | make a backup                | `~/dpm-custody/dpm-custody backup`         |
 | print the backup kit again   | `~/dpm-custody/dpm-custody backup-kit`     |
+| set a new dashboard password (forgot it) | `~/dpm-custody/dpm-custody reset-password` |
 | create the backup recovery key (older installs) | `~/dpm-custody/dpm-custody backup-key` |
 | decrypt one sealed backup file | `~/dpm-custody/dpm-custody backup-open FILE.sealed` |
 | empty the old config volume  | `~/dpm-custody/dpm-custody cleanup-legacy` |
@@ -203,6 +204,13 @@ Everything lives in the install folder (`~/dpm-custody` unless you chose another
 | undo the last update         | `~/dpm-custody/dpm-custody rollback`       |
 | get help from support        | `~/dpm-custody/dpm-custody support`        |
 | see setup again              | `~/dpm-custody/dpm-custody setup`          |
+
+**Forgot your dashboard password?** Click **Forgot password?** on the sign-in page and enter an
+admin API key with your new password. Without a key, another owner can set one for you under
+**Users**. If nobody can sign in, run `dpm-custody reset-password` on the computer the install runs on (add a
+username if there are several logins) and type a new password. It signs that person out everywhere,
+and the audit log records it. Five wrong passwords lock sign-in for 15 minutes; a reset does not
+shorten that.
 
 The services are `postgres`, `dpm-wallet`, `dpm-wallet-manager` and `setup`.
 
@@ -220,7 +228,7 @@ docker compose --env-file .env -f compose.yml exec setup node dist/setup/main se
 docker compose --env-file .env -f compose.yml exec setup node dist/setup/main kit     # backup kit
 ```
 
-`backup`, `backup-key`, `backup-open`, `upgrade`, `rollback`, `cleanup-legacy` and `support` exist only in `dpm-custody`, so on Windows they
+`backup`, `backup-key`, `backup-open`, `reset-password`, `upgrade`, `rollback`, `cleanup-legacy` and `support` exist only in `dpm-custody`, so on Windows they
 need Git Bash or WSL. They have not been tested on Windows yet; tell the platform team if one
 fails there.
 
@@ -536,13 +544,13 @@ For anything else, run `dpm-custody support` and send the file it writes to the 
   volume's contents altogether; do it once you are sure you will not roll back.
 
   **If every admin key is lost.** In order of preference: (1) sign in to the admin dashboard as an
-  owner and reveal or create an admin key under API keys (an owner has admin rights there);
-  (2) if no owner password is known but an admin key is, create a new owner with
+  owner (`dpm-custody reset-password` if the password is forgotten) and reveal or create an admin key under API keys (an owner has admin rights there);
+  (2) if there is no owner login but an admin key is known, create an owner with
   `POST /v1/ui-users`; (3) with neither, setting `DPM_WALLET_MANAGER_BOOTSTRAP_ADMIN_KEY` again
   does **not** help: the manager only seeds an admin key into an empty key table, and
   `keys:bootstrap` refuses when keys exist but none is a usable admin. There is no supported
   command for this case; tell the platform team, who can restore a backup taken while an owner
-  password was known, or repair the database by hand.
+  login existed, or repair the database by hand.
 - **Credentials:** the builder private key (`X-Builder-Api-Private-Key`) is the install's only
   platform credential, so no platform-wide `APP_API_KEY` is handed out or configured. The
   platform accepts it without the app key only where an install needs it:

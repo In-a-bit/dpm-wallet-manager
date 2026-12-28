@@ -250,6 +250,30 @@ describe("admin UI access", () => {
       await signIn("changing", "a brand new long passphrase");
     });
 
+    // What "Forgot password?" on the sign-in page does: no session, only an admin API key.
+    it("sets a forgotten password with an admin key, and with no lesser key", async () => {
+      const user = await createUser("forgot-it", "owner");
+      const cookie = await signIn("forgot-it");
+      const path = `/v1/ui-users/${user.id}`;
+      const body = { password: "a brand new long passphrase" };
+
+      for (const apiKey of [harness.operatorKey, harness.readonlyKey]) {
+        expect((await harness.get("/v1/ui-users", { apiKey })).status).toBe(403);
+        expect((await harness.patch(path, { apiKey, body })).status).toBe(403);
+      }
+      expect((await harness.patch(path, { apiKey: null, body })).status).toBe(401);
+      expect((await harness.get("/v1/session/me", { cookie })).status).toBe(200);
+
+      expect((await harness.patch(path, { apiKey: harness.adminKey, body })).status).toBe(200);
+      expect((await harness.get("/v1/session/me", { cookie })).status).toBe(401);
+      await signIn("forgot-it", body.password);
+      const audit = await harness.get("/v1/audit", { query: { action: "user.update" } });
+      expect(audit.body.items[0].detail).toMatchObject({
+        username: "forgot-it",
+        passwordReset: true,
+      });
+    });
+
     it("refuses a wrong current password and a short new one", async () => {
       await createUser("strict", "viewer");
       const cookie = await signIn("strict");

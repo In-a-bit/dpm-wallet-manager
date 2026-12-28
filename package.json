@@ -21,6 +21,7 @@
     "db:check": "npm run typeorm -- migration:show",
     "keys:bootstrap": "ts-node src/api-keys/keys-bootstrap-cli.ts",
     "keys:bootstrap:dist": "node dist/api-keys/keys-bootstrap-cli",
+    "users:reset-password": "ts-node src/ui-users/reset-password-cli.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

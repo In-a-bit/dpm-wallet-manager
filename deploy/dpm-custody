@@ -14,6 +14,8 @@
 #   ./dpm-custody backup-open FILE.sealed
 #                              decrypt one sealed backup file to the screen/pipe (asks for the key)
 #   ./dpm-custody backup-kit   print the backup kit again
+#   ./dpm-custody reset-password [username]
+#                              set a new password for an admin dashboard login (forgot password)
 #   ./dpm-custody upgrade [version] [--yes]
 #                              move to the newest version (or to that version): checks the
 #                              download, backs up, and rolls back by itself if it does not come up
@@ -1196,6 +1198,22 @@ cmd_rollback() {
   fi
 }
 
+# cmd_reset_password [USERNAME] runs in the manager's container, which already has the database
+# settings. The password is typed at a prompt, never passed as an argument.
+cmd_reset_password() {
+  local tty=""
+  [ -t 0 ] || tty="-T"
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  compose exec $tty dpm-wallet-manager sh -c '
+    if [ ! -f dist/ui-users/reset-password-cli.js ]; then
+      echo "This version of the wallet manager cannot reset a password. Run ./dpm-custody upgrade, then try again." >&2
+      exit 1
+    fi
+    set -a; . /config/dpm-wallet-manager.env; set +a
+    exec node dist/ui-users/reset-password-cli "$@"
+  ' sh "$@"
+}
+
 set_env() {
   if grep -q "^$1=" .env; then
     sed -i.bak "s|^$1=.*|$1=$2|" .env && rm -f .env.bak
@@ -1245,6 +1263,7 @@ main() {
     backup-key) shift; cmd_backup_key "$@" ;;
     backup-open) shift; cmd_backup_open "$@" ;;
     backup-kit) compose exec -T setup node dist/setup/main kit ;;
+    reset-password) shift; cmd_reset_password "$@" ;;
     upgrade) shift; cmd_upgrade "$@" ;;
     rollback) cmd_rollback ;;
     cleanup-legacy) shift; cmd_cleanup_legacy "$@" ;;

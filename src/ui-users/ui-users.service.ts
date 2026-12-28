@@ -82,6 +82,32 @@ export class UiUsersService {
   }
 
   /**
+   * Sets a new password for someone who forgot theirs, and signs them out everywhere. Only the
+   * `reset-password` command calls this: being able to run commands on the server is what proves
+   * the right to do it, so it must never be reachable over HTTP (there, `update` with an admin
+   * key does the same job).
+   */
+  async resetForgottenPassword(username: string, password: string): Promise<void> {
+    const user = await this.users.findByUsername(username.trim());
+    if (!user) {
+      throw new ManagerError("UI_USER_NOT_FOUND", `No admin UI user is named "${username}"`);
+    }
+    assertPasswordAcceptable(password);
+    await this.users.setPasswordHash(user.id, await hashPassword(password));
+    await this.sessions.deleteForUser(user.id);
+    await this.audit.record({
+      action: AuditAction.UserUpdate,
+      outcome: AuditOutcome.Success,
+      detail: {
+        userId: user.id,
+        username: user.username,
+        passwordReset: true,
+        source: "server_command",
+      },
+    });
+  }
+
+  /**
    * The check above answers the common case with a clear message; this catches two requests for
    * the same name racing past it, which the case-insensitive unique index decides.
    */

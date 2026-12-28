@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, type SessionDto } from "../api";
 import { Field } from "../components/Field";
+import { ForgotPassword } from "../components/ForgotPassword";
 
 interface Props {
   notice?: string;
@@ -12,6 +13,8 @@ export function LoginPage({ notice, onSignedIn }: Props) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,7 +35,8 @@ export function LoginPage({ notice, onSignedIn }: Props) {
       <form className="panel login" onSubmit={submit}>
         <h1>DPM Wallet Manager</h1>
         <p className="muted">Sign in to the admin console.</p>
-        {notice && !error && <p className="notice">{notice}</p>}
+        {resetDone && !error && <p className="notice">Password changed. Sign in with the new one.</p>}
+        {notice && !resetDone && !error && <p className="notice">{notice}</p>}
         <Field label="Username">
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required autoFocus />
         </Field>
@@ -53,7 +57,23 @@ export function LoginPage({ notice, onSignedIn }: Props) {
         <button type="submit" className="primary wide" disabled={busy || !username || !password}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
+        <button type="button" className="link" onClick={() => setForgot(true)}>
+          Forgot password?
+        </button>
       </form>
+      {forgot && (
+        <ForgotPassword
+          username={username.trim()}
+          onClose={() => setForgot(false)}
+          onReset={(name) => {
+            setForgot(false);
+            setResetDone(true);
+            setUsername(name);
+            setPassword("");
+            setError(null);
+          }}
+        />
+      )}
     </div>
   );
 }

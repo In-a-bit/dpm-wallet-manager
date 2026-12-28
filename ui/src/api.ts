@@ -292,6 +292,32 @@ async function request<T>(
 const get = <T>(path: string, query?: Query) => request<T>("GET", path, undefined, query);
 const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {});
 
+const MAX_PAGE = 200;
+
+/**
+ * Sets a user's password with an admin API key, for someone who cannot sign in. Returns the
+ * username as stored. Everything is looked up with the key, so a wrong key learns nothing.
+ */
+async function resetPasswordWithKey(key: string, username: string, password: string): Promise<string> {
+  // fetch refuses to send such a header, which would read as "cannot reach the server".
+  if (!/^[\x21-\x7e]+$/.test(key)) throw new ApiError(401, "UNAUTHORIZED", "Invalid API key");
+  const headers = { "X-API-Key": key };
+  const wanted = username.toLowerCase();
+  let user: UiUserDto | undefined;
+  for (let offset = 0, total = 1; !user && offset < total; offset += MAX_PAGE) {
+    const query = { limit: MAX_PAGE, offset };
+    const page = await request<Page<UiUserDto>>("GET", "/v1/ui-users", undefined, query, true, headers);
+    user = page.items.find((candidate) => candidate.username.toLowerCase() === wanted);
+    total = page.total;
+  }
+  if (!user) throw new ApiError(404, "UI_USER_NOT_FOUND", `No login is named "${username}".`);
+  if (user.status !== "active") {
+    throw new ApiError(409, "USER_DISABLED", `${user.username} is disabled. An owner can enable it under Users.`);
+  }
+  await request("PATCH", `/v1/ui-users/${encodeURIComponent(user.id)}`, { password }, undefined, true, headers);
+  return user.username;
+}
+
 export const api = {
   // Session. login/me/password handle 401 themselves rather than bouncing to the login screen.
   login: (username: string, password: string) =>
@@ -300,6 +326,8 @@ export const api = {
   me: () => request<SessionDto>("GET", "/v1/session/me", undefined, undefined, true),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ changed: true }>("POST", "/v1/session/password", { currentPassword, newPassword }, undefined, true),
+
+  resetPasswordWithKey,
 
   // UI users.
   listUsers: (q: Query) => get<Page<UiUserDto>>("/v1/ui-users", q),
